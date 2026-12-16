@@ -1,5 +1,5 @@
 // RedKeeper: 레드노트(샤오홍슈) 노트의 사진·동영상을 계정별 폴더에 저장하는 개인용 데스크톱 앱
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, session, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
@@ -13,11 +13,20 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const HOME = 'https://www.rednote.com/explore';
 const SRC = fs.readFileSync(path.join(__dirname, 'inject.js'), 'utf8');
 const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
-const DEFAULTS = () => ({ root: path.join(app.getPath('pictures'), 'RedKeeper') });
+const DEFAULTS = () => ({ root: path.join(app.getPath('pictures'), 'RedKeeper'), autoHours: 0, lastAuto: 0, autoOnStart: false });
+const MIN_GAP = 60 * 60 * 1000;   // 켤 때·로그인할 때 자동 받기는 마지막 확인 뒤 1시간이 지나야 다시 돌기
 
 let win = null;
 let settings = null;
 const baseTitle = 'RedKeeper';
+let autoRunning = false;
+let autoStop = false;
+let lastReport = null;
+let loggedIn = false;
+let startTimer = null;
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const rand = (a, b) => a + Math.random() * (b - a);
+const setStatus = (s) => { if (win && !win.isDestroyed()) win.setTitle(s ? baseTitle + ' — ' + s : baseTitle); };
 
 const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 const isRN = (u) => /(^|\.)(rednote\.com|xiaohongshu\.com)$/.test(hostOf(u));
@@ -40,8 +49,10 @@ function registerIpc() {
   });
   ipcMain.on('rk:report', (e, r) => {
     if (!fromRN(e) || !win) return;
-    win.setTitle(baseTitle + ' — 마지막 저장: 파일 ' + (r && r.files || 0) + '개 (' + new Date().toLocaleTimeString() + ')');
+    lastReport = Object.assign({ at: Date.now() }, r);
+    if (!autoRunning) setStatus('마지막 저장: 파일 ' + (r && r.files || 0) + '개 (' + new Date().toLocaleTimeString() + ')');
   });
+  ipcMain.handle('rk:runSubs', (e) => { if (!fromRN(e)) throw new Error('denied'); runSubscriptions(true); return true; });
 }
 
 async function chooseRoot() {
@@ -57,10 +68,91 @@ async function openPanel() {
   await win.webContents.executeJavaScript(SRC + ';0', true).catch(() => {});
 }
 
+function notify(body) {
+  try { if (Notification.isSupported()) new Notification({ title: 'RedKeeper', body }).show(); } catch (e) {}
+}
+
+// 레드노트 화면이 로그인 상태인지 (페이지 데이터의 user.loggedIn)
+const LOGIN_JS = "(()=>{try{const r=x=>x&&typeof x==='object'&&('_rawValue' in x)?x._rawValue:x;const u=r(window.__INITIAL_STATE__.user);return r(u.loggedIn)===true;}catch(e){return false;}})()";
+async function checkLogin() {
+  if (!win || !isRN(win.webContents.getURL())) return loggedIn;
+  try { return await win.webContents.executeJavaScript(LOGIN_JS, true); } catch (e) { return loggedIn; }
+}
+
+// 켤 때·로그인할 때 자동 받기: 로그인돼 있고, 마지막 확인 뒤 1시간이 지났을 때만
+function maybeAutoStart(why) {
+  if (!settings.autoOnStart || autoRunning || startTimer) return;
+  if (Date.now() - (settings.lastAuto || 0) < MIN_GAP) return;
+  setStatus((why === 'login' ? '로그인 확인됨' : '시작') + ' · 20초 뒤 구독 계정 확인');
+  startTimer = setTimeout(() => { startTimer = null; runSubscriptions(false); }, 20000);
+}
+
+const STOP_JS = "(()=>{const b=[...document.querySelectorAll('#__xhssave button')].find(x=>/^중지/.test(x.textContent));if(b){b.click();}})()";
+
+// 구독한 계정을 하나씩 열어서 새 노트만 받기
+async function runSubscriptions(manual) {
+  if (autoRunning) { if (manual) dialog.showMessageBox(win, { message: '이미 구독 확인이 진행 중이에요.' }); return; }
+  if (!win) return;
+  autoRunning = true; autoStop = false; buildMenu();
+  const summary = []; let total = 0;
+  try {
+    if (!isRN(win.webContents.getURL())) await win.loadURL(HOME);
+    const subs = await win.webContents.executeJavaScript("(()=>{try{return JSON.parse(localStorage.getItem('__rk_subs')||'[]')}catch(e){return []}})()");
+    if (!subs.length) {
+      if (manual) dialog.showMessageBox(win, { message: '구독한 계정이 없어요.', detail: '계정 프로필에서 저장 패널(Ctrl+S)을 열고 "이 계정 구독하기"를 눌러 주세요.' });
+      return;
+    }
+    if (!(await checkLogin())) {
+      summary.push('레드노트에 로그인되어 있지 않아요. 로그인한 뒤 다시 해 주세요.');
+      return;
+    }
+    for (let i = 0; i < subs.length && !autoStop; i++) {
+      const s = subs[i]; const name = s.nick || s.uid;
+      if (!/^[0-9a-f]{24}$/.test(s.uid)) continue;
+      setStatus('구독 확인 중 ' + name + ' (' + (i + 1) + '/' + subs.length + ')');
+      await win.loadURL('https://www.rednote.com/user/profile/' + s.uid);
+      await sleep(rand(4000, 7000));
+      if (autoStop) break;
+      lastReport = null;
+      await win.webContents.executeJavaScript('window.__RK_AUTO=' + JSON.stringify({ uid: s.uid }) + ';' + SRC + ';0', true);
+      const t0 = Date.now();
+      while (!autoStop && !(lastReport && lastReport.uid === s.uid) && Date.now() - t0 < 90 * 60 * 1000) await sleep(2000);
+      if (autoStop && !(lastReport && lastReport.uid === s.uid)) {
+        await win.webContents.executeJavaScript(STOP_JS, true).catch(() => {});
+        const t1 = Date.now();
+        while (!(lastReport && lastReport.uid === s.uid) && Date.now() - t1 < 60000) await sleep(1000);
+      }
+      const r = lastReport && lastReport.uid === s.uid ? lastReport : { error: '시간 초과' };
+      total += r.files || 0;
+      summary.push(name + ': ' + (r.error ? '오류 (' + r.error + ')' : '새 파일 ' + (r.files || 0) + '개' + (r.fail ? ' · 실패 ' + r.fail : '')));
+      if (r.captcha) { summary.push('보안 확인(캡차)이 떠서 멈췄어요. 앱 화면에서 확인을 풀고 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.'); break; }
+      if (i < subs.length - 1 && !autoStop) {
+        const w = Math.round(rand(30, 90));   // 계정 사이에는 30~90초 쉬기
+        for (let k = w; k > 0 && !autoStop; k--) { setStatus('다음 구독 계정까지 ' + k + '초'); await sleep(1000); }
+      }
+    }
+    if (autoStop) summary.push('구독 확인을 멈췄어요.');
+  } catch (e) {
+    summary.push('오류: ' + e.message);
+  } finally {
+    autoRunning = false; settings.lastAuto = Date.now(); save(); buildMenu();
+    setStatus(summary.length ? '마지막 구독 확인 ' + new Date().toLocaleTimeString() + ' · 새 파일 ' + total + '개' : '');
+    if (manual && summary.length) dialog.showMessageBox(win, { message: '구독 확인 결과', detail: summary.join('\n') });
+    else if (!manual && summary.length) notify(summary.slice(0, 4).join('\n'));
+  }
+}
+
+function setAuto(h) { settings.autoHours = h; if (h) settings.lastAuto = Date.now(); save(); buildMenu(); }
+
 function buildMenu() {
   const tpl = [
     { label: '저장', submenu: [
       { label: '저장 패널 열기', accelerator: 'CmdOrCtrl+S', click: openPanel },
+      { type: 'separator' },
+      { label: '구독 계정 새 노트 지금 받기', enabled: !autoRunning, click: () => runSubscriptions(true) },
+      { label: '구독 확인 멈추기', enabled: autoRunning, click: () => { autoStop = true; } },
+      { label: '켤 때·로그인할 때 자동 받기', type: 'checkbox', checked: !!settings.autoOnStart, click: (mi) => { settings.autoOnStart = mi.checked; save(); if (mi.checked) checkLogin().then(v => { if (v) maybeAutoStart('start'); }); } },
+      { label: '자동 구독 확인 간격', submenu: [0, 3, 6, 12, 24].map(h => ({ label: h ? h + '시간마다' : '끄기', type: 'radio', checked: settings.autoHours === h, click: () => setAuto(h) })) },
       { type: 'separator' },
       { label: '저장 폴더 열기', click: async () => { await fs.promises.mkdir(settings.root, { recursive: true }); shell.openPath(settings.root); } },
       { label: '저장 폴더 바꾸기…', click: chooseRoot },
@@ -127,8 +219,16 @@ function createWindow() {
   win = new BrowserWindow({ width: 1280, height: 900, title: baseTitle, webPreferences: webPrefs() });
   win.on('page-title-updated', (e) => e.preventDefault());
   guard(win.webContents);
+  // 로그인 감지: 페이지를 불러올 때마다 로그인 상태를 보고, 새로 로그인했으면 자동 받기 검토
+  let first = true;
+  win.webContents.on('did-finish-load', async () => {
+    if (autoRunning) return;
+    const v = await checkLogin();
+    if (v && (first || !loggedIn)) maybeAutoStart(first ? 'start' : 'login');
+    loggedIn = v; first = false;
+  });
   win.loadURL(HOME);
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; if (startTimer) { clearTimeout(startTimer); startTimer = null; } });
 }
 
 app.setAppUserModelId('local.redkeeper.app');
@@ -137,6 +237,11 @@ app.whenReady().then(() => {
   registerIpc();
   buildMenu();
   createWindow();
+  // 5분마다 자동 구독 확인 시간이 됐는지 보기
+  setInterval(() => {
+    if (!win || autoRunning || !settings.autoHours) return;
+    if (Date.now() - (settings.lastAuto || 0) >= settings.autoHours * 3600 * 1000) runSubscriptions(false);
+  }, 5 * 60 * 1000);
 });
 
 app.on('window-all-closed', () => app.quit());

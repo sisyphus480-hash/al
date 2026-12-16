@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.1':'v6';
+const P='__xhssave',V=window.xhsNative?'앱 1.2':'v6';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -99,6 +99,24 @@ const txtOf=(n,id)=>{const tags=(raw(n.tagList||n.tag_list)||[]).map(t=>'#'+((ra
 return [(n.title||'').trim(),'',(n.desc||'').trim(),'',tags,'',(u.nickname||'')+' · '+ymd(tms(n.time)),location.origin+'/discovery/item/'+id].join('\n').replace(/\n{3,}/g,'\n\n');};
 
 const clear=()=>{while(box.lastChild!==head){box.lastChild.remove();}};
+/* 구독 목록 (앱에서만) */
+const SUBK='__rk_subs';
+const subs=()=>{try{return JSON.parse(localStorage.getItem(SUBK)||'[]');}catch(e){return [];}};
+const setSubs=a=>{try{localStorage.setItem(SUBK,JSON.stringify(a));}catch(e){}};
+const subsBox=()=>{const w=el('div','margin:10px 0 4px;padding:10px;border:1px solid #eee;border-radius:10px;font-size:13px;');
+const render=()=>{w.textContent='';const a=subs();
+w.append(el('strong','display:block;font-size:13px;margin-bottom:6px;','구독 목록 '+a.length+'개'));
+if(!a.length){w.append(el('p','margin:0;color:#5e5656;font-size:12px;','프로필에서 "이 계정 구독하기"를 누르면 여기에 모여요. 구독한 계정은 새 노트만 차례로 받을 수 있어요.'));return;}
+const ul=el('div','display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;');
+for(const s of a){const chip=el('span','display:inline-flex;align-items:center;gap:4px;background:#f3ecec;border-radius:999px;padding:3px 4px 3px 10px;');
+const lk=el('a','color:#1a1414;text-decoration:none;font-size:12px;',s.nick||s.uid);lk.href='/user/profile/'+s.uid;
+const x=el('button','border:0;background:#fff;border-radius:50%;width:22px;height:22px;cursor:pointer;font-size:13px;line-height:22px;padding:0;color:#1a1414;','×');x.title='구독 취소';
+x.onclick=()=>{setSubs(subs().filter(v=>v.uid!==s.uid));render();w.dispatchEvent(new Event('subs'));};
+chip.append(lk,x);ul.append(chip);}
+w.append(ul);
+if(NAT&&NAT.runSubs){const b=el('button',bs+'background:#1a1414;min-height:40px;','구독 계정 새 노트 받기 ('+a.length+'개 계정)');b.onclick=()=>{try{NAT.runSubs();}catch(e){}box.remove();};
+w.append(b,el('p','margin:4px 0 0;color:#5e5656;font-size:12px;','계정마다 프로필을 차례로 열어 새 노트만 받아요. 메뉴 "저장"에서 자동 확인도 켤 수 있어요.'));}};
+render();w.render=render;return w;};
 const askUser=t=>{title.textContent=t||'노트나 프로필을 열어 주세요';
 msg('노트 하나(주소에 /discovery/item/ 또는 /explore/)나 계정 프로필(주소에 /user/profile/)에서 눌러 주세요. 아래에 주소를 붙여 넣으면 그 화면으로 이동해요. 이동한 뒤 '+(NAT?'Ctrl+S를':'북마크를')+' 한 번 더 누르세요.');
 const r=el('div','display:flex;gap:8px;margin-top:6px;');
@@ -106,7 +124,8 @@ const inp=el('input','flex:1;min-height:40px;border:1px solid #ccc;border-radius
 const b=el('button',bs+'width:auto;margin:0;padding:0 16px;min-height:40px;','이동');
 const go=()=>{const v=inp.value.trim();const mm=v.match(/(?:xiaohongshu|rednote)\.com\/[^\s]+/);
 if(mm){location.href='https://www.'+mm[0];}else if(/^[0-9a-f]{24}$/.test(v)){location.href='/user/profile/'+v;}else{inp.value='';inp.placeholder='rednote.com 주소를 넣어 주세요';}};
-b.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter'){go();}};r.append(inp,b);box.append(r);inp.focus();};
+b.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter'){go();}};r.append(inp,b);box.append(r);inp.focus();
+if(NAT&&subs().length){box.append(subsBox());}};
 
 /* 프로필 전체 저장 */
 const profile=async uid=>{
@@ -115,6 +134,13 @@ try{const ud=raw(raw(raw(ST()).user).userPageData);nick=(raw(raw(ud).basicInfo)|
 if(!nick){const ne=document.querySelector('.user-name,.user-nickname');if(ne){nick=ne.textContent.trim();}}
 const fname=safeName(nick)||uid;
 title.textContent=(nick||uid)+' · 노트 전체 받기';
+const AUTO=window.__RK_AUTO;const auto=!!(AUTO&&AUTO.uid===uid&&NAT);window.__RK_AUTO=null;
+const rep=o=>{try{NAT&&NAT.report&&NAT.report(Object.assign({uid,nick:nick||uid,auto},o));}catch(e){}};
+let sb=null,sbox=null;
+if(NAT){sb=el('button',bs+'color:#ff2442;border:2px solid #ff2442;margin:0 0 8px;min-height:38px;');
+const syncSb=()=>{const on=subs().some(s=>s.uid===uid);sb.textContent=on?'★ 구독 중 (누르면 구독 취소)':'☆ 이 계정 구독하기';sb.style.background=on?'#fff4f5':'#fff';};
+sb.onclick=()=>{const a=subs();if(a.some(s=>s.uid===uid)){setSubs(a.filter(s=>s.uid!==uid));}else{a.push({uid,nick:nick||uid});setSubs(a);}syncSb();if(sbox){sbox.render();}};
+syncSb();box.append(sb);sbox=subsBox();sbox.addEventListener('subs',syncSb);}
 try{if(raw(raw(raw(ST()).user).loggedIn)===false){msg('⚠ 로그인이 안 되어 있어요. 로그인하지 않으면 레드노트가 노트 번호를 숨겨서 프로필 전체 받기가 안 돼요. 먼저 로그인해 주세요.').style.cssText='margin:0 0 8px;padding:8px;background:#fff1c2;border-radius:8px;color:#1a1414;font-size:13px;';}}catch(e){}
 let doneSet=new Set();
 try{localStorage.removeItem('__xhssave_done_'+uid);localStorage.removeItem('__xhssave_day');}catch(e){}
@@ -150,6 +176,7 @@ const go=el('button',bs+'min-height:42px;font-size:14px;','맨 위 노트부터 
 const barW=el('div','height:8px;background:#eee;border-radius:4px;margin:12px 0 6px;overflow:hidden;display:none;');
 const bar=el('div','height:100%;width:0;background:#ff2442;transition:width .3s;');barW.append(bar);box.append(barW);
 const st=msg('범위를 고르고 시작을 눌러 주세요. 받는 동안 이 탭을 닫지 마세요.');
+if(sbox){box.append(sbox);}
 go.onclick=async()=>{
 if(dFrom.value&&dTo.value&&dFrom.value>dTo.value){st.textContent='시작 날짜가 끝 날짜보다 늦어요. 날짜를 확인해 주세요.';return;}
 const SP={slow:{a:6000,b:10000,every:15,rest:[60,120]},mid:{a:3000,b:6000,every:20,rest:[30,60]},fast:{a:1200,b:2500,every:0,rest:[0,0]}}[spd.value];
@@ -228,7 +255,9 @@ cst.textContent='목록 모으기 끝 · '+posts.length+'개';};
 const CAP={};let capUrl='',capBox=null;
 const isCapR=r=>/captcha|website-login|verify/i.test(r.url)||r.status===461||r.status===471||r.status===429;
 /* 보안 확인이 뜨면: 받은 것 먼저 저장 → 새 탭에서 풀게 안내 → 통과하면 더 천천히 이어서 */
+let autoCap=false;
 const waitCap=async(probe,url)=>{caps++;flush();
+if(auto){autoCap=true;stop=true;endCollect=true;return;}
 title.textContent='보안 확인 필요 · 잠시 멈춤';
 capBox=el('div','margin:8px 0;padding:10px;background:#fff1c2;border-radius:10px;font-size:13px;color:#1a1414;');
 capBox.append(el('div','font-weight:600;margin-bottom:4px;','레드노트가 보안 확인(캡차)을 요구해요'),el('div',null,'지금까지 받은 건 먼저 저장했어요. 아래 버튼으로 새 탭을 열어 확인을 풀고, 그 탭은 닫고 이 탭으로 돌아오세요. 자동으로 이어서 받아요.'));
@@ -314,10 +343,11 @@ cst.textContent='다시 시도 끝'+(fail||miss?' · 끝내 못 받은 것 '+(fa
 
 upd();
 await Promise.all([collector().catch(e=>{errs.push('모으기 '+e.message);}).finally(()=>{collecting=false;}),downloader()]);
-if(aborted){return;}
+if(aborted){rep({files,error:'패널을 닫아서 취소됨'});return;}
 flush();go.disabled=true;
-if(!posts.length&&hidden){title.textContent='로그인이 필요해요';msg('로그인하지 않으면 레드노트가 노트 번호를 숨겨서 프로필 전체 받기를 할 수 없어요. 레드노트에 로그인한 뒤 프로필에서 다시 눌러 주세요. 노트 하나씩 저장은 로그인 없이도 돼요.');go.textContent='끝';return;}
-if(!posts.length){title.textContent='노트를 못 모았어요';msg('로그인했는지, 프로필의 노트 탭이 보이는지 확인해 주세요. (노트 링크 '+document.querySelectorAll('a[href*="xsec_token"]').length+'개'+(errs.length?' · '+errs.join(' · '):'')+')');go.textContent='끝';return;}
+if(sbox){box.append(sbox);}
+if(!posts.length&&hidden){rep({files:0,error:'로그인 필요'});title.textContent='로그인이 필요해요';msg('로그인하지 않으면 레드노트가 노트 번호를 숨겨서 프로필 전체 받기를 할 수 없어요. 레드노트에 로그인한 뒤 프로필에서 다시 눌러 주세요. 노트 하나씩 저장은 로그인 없이도 돼요.');go.textContent='끝';return;}
+if(!posts.length&&!outN&&!autoCap){rep({files:0,error:'노트를 못 모음'});title.textContent='노트를 못 모았어요';msg('로그인했는지, 프로필의 노트 탭이 보이는지 확인해 주세요. (노트 링크 '+document.querySelectorAll('a[href*="xsec_token"]').length+'개'+(errs.length?' · '+errs.join(' · '):'')+')');go.textContent='끝';return;}
 upd();
 if(caps){msg('보안 확인 '+caps+'번을 넘기고 받았어요. 다음엔 속도를 "느리게"로 하면 덜 떠요.');}
 if(skippedN){msg('폴더에 이미 있던 노트 '+skippedN+'개는 건너뛰었어요.');}
@@ -326,7 +356,14 @@ if(!stop&&lim===Infinity&&!endReached&&!oldStop){msg('목록이 더 늘지 않�
 title.textContent=files?'완료! 파일 '+files+'개':(skippedN||outN?'새로 받을 노트가 없어요':'받은 파일이 없어요');
 go.textContent=files?(cap?'저장했어요 (ZIP '+zips+'개)':'저장했어요'):'끝';
 if(native&&files){const ob2=el('button',bs+'background:#1a1414;','저장 폴더 열기');ob2.onclick=()=>{try{NAT.openFolder(folder);}catch(e){}};box.append(ob2);}
-try{NAT&&NAT.report&&NAT.report({uid,files,caps});}catch(e){}};
+if(autoCap){msg('보안 확인(캡차)이 떠서 자동 구독 확인을 멈췄어요. 이 창에서 확인을 풀고 메뉴의 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.');title.textContent='보안 확인 필요 · 멈춤';}
+rep({files,caps,fail:fail+miss,captcha:autoCap,stopped:stop&&!autoCap});};
+/* 구독 자동 확인: 폴더에 있는 가장 최근 날짜부터 새 노트만, 바로 시작 */
+if(auto){if(resumeBox){resumeBox.checked=true;}
+let fmax='';try{for(const nm of await NAT.listDir(folder)){const m=nm.match(/^(\d{4}-\d{2}-\d{2})_/);if(m&&m[1]>fmax){fmax=m[1];}}}catch(e){}
+if(fmax){dFrom.value=fmax;}
+msg('구독 확인: '+(fmax?fmax+' 이후 새 노트만':'처음이라 전체를')+' 받아요.');
+setTimeout(()=>go.click(),800);}
 };
 
 /* 어떤 화면인지 */
