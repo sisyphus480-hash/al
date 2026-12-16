@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.2.1':'v7';
+const P='__xhssave',V=window.xhsNative?'앱 1.2.2':'v7';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -261,7 +261,7 @@ if(auto){autoCap=true;stop=true;endCollect=true;return;}
 title.textContent='보안 확인 필요 · 잠시 멈춤';
 capBox=el('div','margin:8px 0;padding:10px;background:#fff1c2;border-radius:10px;font-size:13px;color:#1a1414;');
 capBox.append(el('div','font-weight:600;margin-bottom:4px;','레드노트가 보안 확인(캡차)을 요구해요'),el('div',null,'지금까지 받은 건 먼저 저장했어요. 아래 버튼으로 새 탭을 열어 확인을 풀고, 그 탭은 닫고 이 탭으로 돌아오세요. 자동으로 이어서 받아요.'));
-const ob=el('button',bs+'margin-top:8px;',NAT?'보안 확인 열기 (새 창)':'보안 확인 열기 (새 탭)');ob.onclick=()=>{window.open(url,'_blank');};
+const ob=el('button',bs+'margin-top:8px;',NAT?'보안 확인 열기 (새 창)':'보안 확인 열기 (새 탭)');ob.onclick=()=>{if(NAT&&NAT.openWindow){NAT.openWindow(url);}else{window.open(url,'_blank');}};
 const cdn=el('div','margin-top:6px;color:#5e5656;');capBox.append(ob,cdn);st.before(capBox);
 let w=15;
 while(!stop){for(let s=w;s>0&&!stop;s--){cdn.textContent=s+'초 뒤 풀렸는지 확인해요…';await sleep(1000);}

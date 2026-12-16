@@ -52,6 +52,11 @@ function registerIpc() {
     lastReport = Object.assign({ at: Date.now() }, r);
     if (!autoRunning) setStatus('마지막 저장: 파일 ' + (r && r.files || 0) + '개 (' + new Date().toLocaleTimeString() + ')');
   });
+  ipcMain.handle('rk:openWin', (e, url) => {
+    if (!fromRN(e) || typeof url !== 'string' || !(isRN(url) || isAuth(url))) return false;
+    const w = new BrowserWindow(Object.assign({ title: 'RedKeeper — 보안 확인' }, childOpts()));
+    guard(w.webContents); w.loadURL(url); return true;
+  });
   ipcMain.handle('rk:runSubs', (e) => { if (!fromRN(e)) throw new Error('denied'); runSubscriptions(true); return true; });
 }
 
@@ -64,9 +69,15 @@ async function chooseRoot() {
 // 저장 패널 열기 (웹에서 북마클릿을 누른 것과 같음)
 async function openPanel() {
   if (!win) return;
-  if (!isRN(win.webContents.getURL())) await win.loadURL(HOME);
-  await win.webContents.executeJavaScript(SRC + ';0', true).catch(() => {});
+  // 지금 보고 있는 창(보안 확인 창 등 앱 안의 다른 창 포함)에 패널을 띄움
+  const fw = BrowserWindow.getFocusedWindow();
+  const target = fw && !fw.isDestroyed() && isRN(fw.webContents.getURL()) ? fw : win;
+  if (!isRN(target.webContents.getURL())) await target.loadURL(HOME);
+  await target.webContents.executeJavaScript(SRC + ';0', true).catch(() => {});
 }
+
+// 앱 안의 따로 뜨는 창 (보안 확인, 원본 보기, 로그인)
+function childOpts() { return { width: 900, height: 800, autoHideMenuBar: true, webPreferences: webPrefs() }; }
 
 function notify(body) {
   try { if (Notification.isSupported()) new Notification({ title: 'RedKeeper', body }).show(); } catch (e) {}
@@ -195,8 +206,10 @@ function webPrefs() {
 
 function guard(wc) {
   wc.setWindowOpenHandler(({ url }) => {
-    // 레드노트 안의 새 창(보안 확인, 원본 열기)과 로그인 창은 앱 안의 새 창으로
-    if (isRN(url) || isAuth(url) || /(^|\.)xhslink\.com$/.test(hostOf(url))) return { action: 'allow', overrideBrowserWindowOptions: { width: 900, height: 800, autoHideMenuBar: true, webPreferences: webPrefs() } };
+    // 레드노트 페이지(프로필·노트)는 새 창 없이 같은 창에서 열기 (PostKeeper와 같음)
+    if (/^(www\.)?(rednote|xiaohongshu)\.com$|(^|\.)xhslink\.com$/.test(hostOf(url))) { wc.loadURL(url); return { action: 'deny' }; }
+    // 로그인 창과 원본 사진·동영상은 앱 안의 새 창으로
+    if (isAuth(url) || isRN(url)) return { action: 'allow', overrideBrowserWindowOptions: childOpts() };
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });

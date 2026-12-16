@@ -2,12 +2,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('xhsNative', {
-  version: '1.2.0',
+  version: '1.2.2',
   getRoot: () => ipcRenderer.invoke('rk:getRoot'),
   chooseRoot: () => ipcRenderer.invoke('rk:chooseRoot'),
   listDir: (folder) => ipcRenderer.invoke('rk:list', folder),
   saveFile: (folder, name, data) => ipcRenderer.invoke('rk:save', folder, name, data),
   openFolder: (folder) => ipcRenderer.invoke('rk:open', folder),
   report: (result) => ipcRenderer.send('rk:report', result),
-  runSubs: () => ipcRenderer.invoke('rk:runSubs')
+  runSubs: () => ipcRenderer.invoke('rk:runSubs'),
+  openWindow: (url) => ipcRenderer.invoke('rk:openWin', url)
 });
