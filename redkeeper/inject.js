@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.2':'v6';
+const P='__xhssave',V=window.xhsNative?'앱 1.2.1':'v7';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -124,7 +124,7 @@ const inp=el('input','flex:1;min-height:40px;border:1px solid #ccc;border-radius
 const b=el('button',bs+'width:auto;margin:0;padding:0 16px;min-height:40px;','이동');
 const go=()=>{const v=inp.value.trim();const mm=v.match(/(?:xiaohongshu|rednote)\.com\/[^\s]+/);
 if(mm){location.href='https://www.'+mm[0];}else if(/^[0-9a-f]{24}$/.test(v)){location.href='/user/profile/'+v;}else{inp.value='';inp.placeholder='rednote.com 주소를 넣어 주세요';}};
-b.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter'){go();}};r.append(inp,b);box.append(r);inp.focus();
+b.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter'){go();}};r.append(inp,b);box.append(r);box.append(el('p','margin:8px 0 0;color:#999;font-size:11px;word-break:break-all;','지금 주소: '+location.origin+location.pathname));inp.focus();
 if(NAT&&subs().length){box.append(subsBox());}};
 
 /* 프로필 전체 저장 */
@@ -368,8 +368,14 @@ setTimeout(()=>go.click(),800);}
 
 /* 어떤 화면인지 */
 const path=location.pathname;
-const NM=path.match(/\/(?:explore|discovery\/item|user\/profile\/[0-9a-f]{24})\/([0-9a-f]{24})/);
-const PM=path.match(/^\/user\/profile\/([0-9a-f]{24})\/?$/);
+let NM=path.match(/\/(?:explore|discovery\/item|user\/profile\/[0-9a-f]{24})\/([0-9a-f]{24})/);
+const PM=path.match(/\/user\/profile\/([0-9a-f]{24})\/?$/);
+/* 로그인 상태에서는 노트가 팝업으로 열리고 주소가 안 바뀔 수 있어서, 열려 있는 노트 팝업과 페이지 데이터에서도 찾기 */
+if(!NM){const ov=[...document.querySelectorAll('#noteContainer,.note-detail-mask,.note-container,[class*="note-detail"]')].find(e=>e.getClientRects().length>0);
+if(ov){let oid='';try{const c=raw(raw(raw(ST()).note).currentNoteId);if(typeof c==='string'&&/^[0-9a-f]{24}$/.test(c)){oid=c;}}catch(e){}
+if(!oid){for(const a of ov.querySelectorAll('a[href]')){const m=(a.getAttribute('href')||'').match(/\/(?:explore|discovery\/item)\/([0-9a-f]{24})/);if(m){oid=m[1];break;}}}
+if(!oid){oid=(ov.innerHTML.match(/(?:explore|discovery\/item)\/([0-9a-f]{24})/)||[])[1]||'';}
+if(oid){NM=[null,oid];}}}
 if(PM&&!NM){await profile(PM[1]);return;}
 if(!NM){askUser();return;}
 
