@@ -30,6 +30,7 @@ function fromRN(e) { return e.senderFrame && isRN(e.senderFrame.url); }
 function registerIpc() {
   ipcMain.handle('rk:getRoot', (e) => { if (!fromRN(e)) throw new Error('denied'); return settings.root; });
   ipcMain.handle('rk:chooseRoot', async (e) => { if (!fromRN(e)) throw new Error('denied'); return chooseRoot(); });
+  ipcMain.handle('rk:list', (e, folder) => { if (!fromRN(e)) throw new Error('denied'); return store.listDir(settings.root, folder); });
   ipcMain.handle('rk:save', (e, folder, name, data) => { if (!fromRN(e)) throw new Error('denied'); return store.saveFile(settings.root, folder, name, data); });
   ipcMain.handle('rk:open', async (e, folder) => {
     if (!fromRN(e)) throw new Error('denied');
