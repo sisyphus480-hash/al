@@ -1,0 +1,22 @@
+{
+  "name": "redkeeper",
+  "productName": "RedKeeper",
+  "version": "1.0.0",
+  "description": "레드노트 노트의 사진과 동영상을 계정별 폴더에 저장하는 개인용 데스크톱 앱",
+  "author": "sisyphus480-hash",
+  "main": "main.js",
+  "private": true,
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "local.redkeeper.app",
+    "productName": "RedKeeper",
+    "copyright": "개인용",
+    "files": ["main.js", "preload.js", "store.js", "inject.js", "package.json"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": { "target": [{ "target": "portable", "arch": ["x64"] }], "icon": "build/icon.ico" },
+    "portable": { "artifactName": "RedKeeper-${version}.exe" }
+  }
+}

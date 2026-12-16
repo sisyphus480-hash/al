@@ -1,0 +1,32 @@
+name: RedKeeper Windows 빌드
+
+on:
+  push:
+    paths:
+      - 'redkeeper/**'
+      - '.github/workflows/redkeeper.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: redkeeper
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: redkeeper/package-lock.json
+      - name: 패키지 설치
+        run: npm ci
+      - name: exe 만들기
+        run: npx electron-builder --win portable --x64 --publish never
+      - name: exe 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: RedKeeper-windows
+          path: redkeeper/dist/*.exe
+          if-no-files-found: error

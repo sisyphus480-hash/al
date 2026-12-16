@@ -1,0 +1,11 @@
+// 레드노트 화면 안의 저장 패널이 PC 폴더에 파일을 쓸 수 있게 이어 주는 다리
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('xhsNative', {
+  version: '1.0.0',
+  getRoot: () => ipcRenderer.invoke('rk:getRoot'),
+  chooseRoot: () => ipcRenderer.invoke('rk:chooseRoot'),
+  saveFile: (folder, name, data) => ipcRenderer.invoke('rk:save', folder, name, data),
+  openFolder: (folder) => ipcRenderer.invoke('rk:open', folder),
+  report: (result) => ipcRenderer.send('rk:report', result)
+});
