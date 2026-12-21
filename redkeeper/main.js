@@ -3,6 +3,7 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, shell, session, Notification 
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
+const { Readable } = require('stream');
 
 // 창이 가려지거나 최소화돼도 화면 동작(스크롤로 불러오기)이 멈추지 않게
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -31,6 +32,8 @@ const setStatus = (s) => { if (win && !win.isDestroyed()) win.setTitle(s ? baseT
 const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 const isRN = (u) => /(^|\.)(rednote\.com|xiaohongshu\.com)$/.test(hostOf(u));
 // 로그인(구글·애플)과 레드노트 보안 확인에 쓰는 주소는 앱 안에서 열기
+// 사진·동영상 파일 서버 (계정과 상관없는 CDN)
+const MEDIA_HOST = /(^|\.)(rednotecdn\.com|xhscdn\.com)$|^ci\.xiaohongshu\.com$/;
 const isAuth = (u) => /(^|\.)(accounts\.google\.com|google\.com|gstatic\.com|appleid\.apple\.com|apple\.com|rednotecdn\.com|xhscdn\.com)$/.test(hostOf(u));
 const save = () => store.saveSettings(SETTINGS_FILE(), settings);
 
@@ -51,6 +54,21 @@ function registerIpc() {
     if (!fromRN(e) || !win) return;
     lastReport = Object.assign({ at: Date.now() }, r);
     if (!autoRunning) setStatus('마지막 저장: 파일 ' + (r && r.files || 0) + '개 (' + new Date().toLocaleTimeString() + ')');
+  });
+  ipcMain.handle('rk:saveUrl', async (e, folder, base, isVideo, urls) => {
+    if (!fromRN(e)) throw new Error('denied');
+    const ses = session.fromPartition('persist:rednote');
+    for (const u of (Array.isArray(urls) ? urls.slice(0, 8) : [])) {
+      let url; try { url = new URL(u); } catch (er) { continue; }
+      if (url.protocol !== 'https:' || !MEDIA_HOST.test(url.hostname)) continue;
+      try {
+        const r = await ses.fetch(url.href, { headers: { Referer: 'https://www.rednote.com/' } });
+        if (!r.ok || !r.body) continue;
+        const out = await store.saveStream(settings.root, folder, base, !!isVideo, Readable.fromWeb(r.body), (r.headers.get('content-type') || '').split(';')[0].trim());
+        if (out) return out;
+      } catch (er) {}
+    }
+    return null;   // 못 받으면 화면 쪽에서 예전 방식으로 다시 시도
   });
   ipcMain.handle('rk:openWin', (e, url) => {
     if (!fromRN(e) || typeof url !== 'string' || !(isRN(url) || isAuth(url))) return false;
@@ -122,7 +140,7 @@ async function runSubscriptions(manual) {
       if (!/^[0-9a-f]{24}$/.test(s.uid)) continue;
       setStatus('구독 확인 중 ' + name + ' (' + (i + 1) + '/' + subs.length + ')');
       await win.loadURL('https://www.rednote.com/user/profile/' + s.uid);
-      await sleep(rand(4000, 7000));
+      await sleep(rand(2000, 3500));
       if (autoStop) break;
       lastReport = null;
       await win.webContents.executeJavaScript('window.__RK_AUTO=' + JSON.stringify({ uid: s.uid }) + ';' + SRC + ';0', true);
@@ -138,7 +156,7 @@ async function runSubscriptions(manual) {
       summary.push(name + ': ' + (r.error ? '오류 (' + r.error + ')' : '새 파일 ' + (r.files || 0) + '개' + (r.fail ? ' · 실패 ' + r.fail : '')));
       if (r.captcha) { summary.push('보안 확인(캡차)이 떠서 멈췄어요. 앱 화면에서 확인을 풀고 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.'); break; }
       if (i < subs.length - 1 && !autoStop) {
-        const w = Math.round(rand(30, 90));   // 계정 사이에는 30~90초 쉬기
+        const w = Math.round(r.req ? rand(30, 90) : rand(8, 15));   // 노트 정보를 요청한 계정 뒤에는 30~90초, 새 노트가 없어 요청이 없던 계정 뒤에는 8~15초
         for (let k = w; k > 0 && !autoStop; k--) { setStatus('다음 구독 계정까지 ' + k + '초'); await sleep(1000); }
       }
     }

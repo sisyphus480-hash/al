@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.3.0':'v7';
+const P='__xhssave',V=window.xhsNative?'앱 1.4.0':'v7';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -239,7 +239,7 @@ window.scrollTo(0,0);cst.textContent='최신 노트 목록 확인 중…';
 try{const r=await of.call(window,'/user/profile/'+uid,{credentials:'include',cache:'no-store'});const s0=htmlState(await r.text());
 let ns=s0&&raw((s0.user||{}).notes);if(Array.isArray(ns)&&Array.isArray(ns[0])){ns=ns[0];}if(ns){walk(ns,cardOf,0,new WeakSet());}}catch(e){}
 try{scanState();scanDom();let idle=0,last=-1;
-while(!stop&&!endCollect&&posts.length<lim&&idle<7){
+while(!stop&&!endCollect&&posts.length<lim&&idle<5){
 const cards=document.querySelectorAll('section.note-item,.note-item');
 if(cards.length){cards[cards.length-1].scrollIntoView({block:'end'});}
 window.scrollTo(0,document.documentElement.scrollHeight);
@@ -249,8 +249,8 @@ scanState();scanDom();
 if(blocked()){while(blocked()&&!stop){cst.textContent='화면에 뜬 보안 확인을 풀어 주세요. 풀면 자동으로 이어서 받아요.';await sleep(2000);}caps++;mul=Math.min(4,mul*1.5);continue;}
 if(listCap){listCap=false;await waitCap(async()=>{try{const r=await of.call(window,'/user/profile/'+uid,{credentials:'include',cache:'no-store'});return !isCapR(r);}catch(e){return false;}},location.href);idle=0;continue;}
 if(posts.length>last){last=posts.length;idle=0;}
-else{if(endReached){break;}idle++;const w=Math.min(60,3*2**idle);
-for(let s=w;s>0&&!stop&&!endCollect;s--){cst.textContent='더 불러오길 기다리는 중… '+s+'초 ('+idle+'/7) · '+posts.length+'개 모음';await sleep(1000);}
+else{if(endReached){break;}idle++;const w=Math.min(30,3*2**idle);
+for(let s=w;s>0&&!stop&&!endCollect;s--){cst.textContent='더 불러오길 기다리는 중… '+s+'초 ('+idle+'/5) · '+posts.length+'개 모음';await sleep(1000);}
 window.scrollBy(0,-1200);await sleep(900);}}}
 finally{XP.send=os;window.fetch=of;}
 cst.textContent='목록 모으기 끝 · '+posts.length+'개';};
@@ -273,7 +273,8 @@ if(stop){break;}cdn.textContent='확인 중…';if(await probe()){break;}w=Math.
 if(capBox){capBox.remove();capBox=null;}title.textContent=(nick||uid)+' · 노트 전체 받기';
 if(stop){return;}mul=Math.min(4,mul*1.5);
 for(let s=20;s>0&&!stop;s--){cst.textContent='보안 확인 통과 · '+s+'초 쉬었다가 더 천천히 이어서 받아요';await sleep(1000);}};
-const detail=async id=>{
+let reqN=0;
+const detail=async id=>{reqN++;
 const m0=findNote(ST(),id,false);if(m0&&media(m0).length){return m0;}
 const tok=toks[id];
 const url='/explore/'+id+(tok?'?xsec_token='+encodeURIComponent(tok)+'&xsec_source=pc_user':'');
@@ -289,7 +290,7 @@ return stop?null:note;};
 
 /* 받기: 맨 위(최신) 노트부터 하나씩 */
 const FIRST=12;
-let n=0,files=0,bytes=0,fail=0,miss=0,zips=0,z=zip(),pend=[],pNew='',pOld='',cur='',badRun=0;
+let directN=0,n=0,files=0,bytes=0,fail=0,miss=0,zips=0,z=zip(),pend=[],pNew='',pOld='',cur='',badRun=0;
 const later=[],laterItems=[],badCnt={};
 const flush=()=>{if(!z.count()){return;}zips++;
 dl(z.blob(),fname+'_'+String(zips).padStart(3,'0')+'_'+pNew+'~'+pOld+'.zip');
@@ -297,7 +298,10 @@ for(const c of pend){doneSet.add(c);}pend=[];saveDone();z=zip();pNew='';pOld='';
 const upd=()=>{bar.style.width=(posts.length?Math.min(100,(n+miss+skippedN)/posts.length*100):0)+'%';
 st.textContent='받음 '+n+'개'+(cur?' · 지금 '+cur:'')+(skippedN?' · 이미 있음 '+skippedN:'')+(outN?' · 기간 밖 '+outN:'')+' · 파일 '+files+'개 · '+Math.round(bytes/1048576)+'MB'+(fail?' · 실패 '+fail:'')+(miss?' · 못 읽은 노트 '+miss:'')+(cap&&zips?' · ZIP '+zips+'개 저장됨':'');};
 const markDone=id=>{if(cap){pend.push(id);}else{doneSet.add(id);}};
-const saveItem=async(x,id,k,d,tm)=>{const b=await getBlob(x.urls);if(!b){return false;}
+const saveItem=async(x,id,k,d,tm)=>{
+/* 앱에서는 파일 서버에서 앱이 직접 받아 디스크로 바로 저장 (화면 쪽 메모리를 안 씀). 안 되면 아래 예전 방식으로 */
+if(native&&NAT.saveUrl&&!stop){try{const r=await NAT.saveUrl(folder,d+'_'+id+'_'+pad(k)+(x.live?'_live':''),!!x.v,x.urls);if(r){bytes+=r.size;files++;directN++;return true;}}catch(e){}}
+const b=await getBlob(x.urls);if(!b){return false;}
 const name=d+'_'+id+'_'+pad(k)+(x.live?'_live':'')+'.'+extOf(b,x.v);
 if(cap){const data=new Uint8Array(await b.arrayBuffer());z.add(fname+'/'+name,data,new Date(tm));bytes+=data.length;if(!pNew||d>pNew){pNew=d;}if(!pOld||d<pOld){pOld=d;}}
 else if(native){await NAT.saveFile(folder,name,new Uint8Array(await b.arrayBuffer()));bytes+=b.size;}
@@ -307,7 +311,7 @@ files++;return true;};
 const maybeFlush=()=>{if(cap&&(z.size()>cap||(!zips&&n>=FIRST))){flush();}};
 /* 파일 동시 받기: 사진·동영상 파일은 계정과 상관없는 파일 서버(CDN)에서 받으니 여러 개를 한꺼번에.
    동영상은 메모리를 많이 써서 3개까지. 노트 정보 요청(계정으로 보내는 요청)은 아래에서 하나씩, 간격을 두고 보냄 */
-const POOL=Math.max(1,+par.value||10),VPOOL=Math.min(3,POOL);let act=0,vact=0;const jobs=[];const pendingNotes=[];
+const POOL=Math.max(1,+par.value||10),VPOOL=native&&NAT.saveUrl?POOL:Math.min(3,POOL);let act=0,vact=0;const jobs=[];const pendingNotes=[];
 const pump=()=>{while(jobs.length&&act<POOL){const i=jobs.findIndex(j=>!j.x.v||vact<VPOOL);if(i<0){break;}
 const j=jobs.splice(i,1)[0];act++;if(j.x.v){vact++;}
 (async()=>{let ok=false;try{ok=await saveItem(j.x,j.id,j.k,j.d,j.tm);}catch(e){}act--;if(j.x.v){vact--;}j.done(ok);pump();})();}};
@@ -335,7 +339,7 @@ await waitBelow(POOL*3);};
 const downloader=async()=>{
 while(!stop){
 if(!queue.length){if(!collecting){break;}await sleep(400);continue;}
-const id=queue.shift();
+const id=queue.shift();const t0=Date.now();
 const note=await getNote(id);
 if(stop){break;}
 if(!note){miss++;badRun++;later.push(id);upd();
@@ -343,11 +347,11 @@ if(badRun>=5&&!n){msg('노트 내용을 연달아 못 읽었어요. 로그인했
 await sleep(rnd(1500,3000)*mul);continue;}
 badRun=0;
 await doNote(id,note);
-if(!stop&&(queue.length||collecting)){if(SP.every&&n%SP.every===0){const w=Math.round(rnd(SP.rest[0],SP.rest[1]));for(let s=w;s>0&&!stop;s--){cst.textContent='보안 확인이 안 뜨게 잠깐 쉬는 중… '+s+'초 (파일은 계속 받는 중)';await sleep(1000);}cst.textContent='';}else{await pace();}}}
+if(!stop&&(queue.length||collecting)){if(SP.every&&n%SP.every===0){const w=Math.round(rnd(SP.rest[0],SP.rest[1]));for(let s=w;s>0&&!stop;s--){cst.textContent='보안 확인이 안 뜨게 잠깐 쉬는 중… '+s+'초 (파일은 계속 받는 중)';await sleep(1000);}cst.textContent='';}else{await sleep(Math.max(0,rnd(SP.a,SP.b)*mul-(Date.now()-t0)));}}}
 await Promise.all(pendingNotes.splice(0));
 /* 실패한 노트·파일은 끝에서 한 번 더 */
 if(!stop&&(later.length||laterItems.length)){
-for(let s=8;s>0&&!stop;s--){cst.textContent='실패한 '+(later.length+laterItems.length)+'개 다시 시도까지 '+s+'초';await sleep(1000);}
+for(let s=3;s>0&&!stop;s--){cst.textContent='실패한 '+(later.length+laterItems.length)+'개 다시 시도까지 '+s+'초';await sleep(1000);}
 for(const id of later.splice(0)){if(stop){break;}cst.textContent='못 읽은 노트 다시 시도 중…';
 const note=await getNote(id);if(stop){break;}
 if(note){miss--;await doNote(id,note);}await pace();}
@@ -373,7 +377,7 @@ title.textContent=files?'완료! 파일 '+files+'개':(skippedN||outN?'새로 �
 go.textContent=files?(cap?'저장했어요 (ZIP '+zips+'개)':'저장했어요'):'끝';
 if(native&&files){const ob2=el('button',bs+'background:#1a1414;','저장 폴더 열기');ob2.onclick=()=>{try{NAT.openFolder(folder);}catch(e){}};box.append(ob2);}
 if(autoCap){msg('보안 확인(캡차)이 떠서 자동 구독 확인을 멈췄어요. 이 창에서 확인을 풀고 메뉴의 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.');title.textContent='보안 확인 필요 · 멈춤';}
-rep({files,caps,fail:fail+miss,captcha:autoCap,stopped:stop&&!autoCap});};
+rep({files,caps,fail:fail+miss,captcha:autoCap,stopped:stop&&!autoCap,req:reqN});};
 /* 구독 자동 확인: 폴더에 있는 가장 최근 날짜부터 새 노트만, 바로 시작 */
 if(auto){if(resumeBox){resumeBox.checked=true;}
 let fmax='';try{for(const nm of await NAT.listDir(folder)){const m=nm.match(/^(\d{4}-\d{2}-\d{2})_/);if(m&&m[1]>fmax){fmax=m[1];}}}catch(e){}
@@ -416,7 +420,9 @@ if(uid){const ac=el('button',bs+'background:#fff;color:#ff2442;border:2px solid 
 ac.onclick=()=>{location.href='/user/profile/'+uid;};
 box.append(ac,el('p','margin:0 0 10px;color:#5e5656;font-size:12px;',NAT?'프로필로 이동한 뒤 Ctrl+S를 한 번 더 누르세요.':'프로필로 이동해요. 이동한 뒤 북마크를 한 번 더 누르세요.'));}
 const nfolder=folderOf(nick||uid,uid);if(NAT){box.append(folderLine(nfolder));}
-const save=async(it,i,quiet)=>{const b=await getBlob(it.urls);
+const save=async(it,i,quiet)=>{
+if(NAT&&NAT.saveUrl){try{const r=await NAT.saveUrl(nfolder,d+'_'+id+'_'+pad(i+1)+(it.live?'_live':''),!!it.v,it.urls);if(r){return true;}}catch(e){}}
+const b=await getBlob(it.urls);
 if(b){const nm=d+'_'+id+'_'+pad(i+1)+(it.live?'_live':'')+'.'+extOf(b,it.v);
 if(NAT){try{await NAT.saveFile(nfolder,nm,new Uint8Array(await b.arrayBuffer()));return true;}catch(e){return false;}}
 dl(b,fname+'_'+nm);return true;}
