@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.2.2':'v7';
+const P='__xhssave',V=window.xhsNative?'앱 1.3.0':'v7';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -158,6 +158,10 @@ const row2=el('div','display:flex;gap:8px;align-items:center;margin:6px 0;font-s
 const spd=el('select',ss);
 for(const [v,t] of [['mid','보통 (추천 · 노트당 3~6초)'],['slow','느리게 (보안 확인 거의 안 뜸)'],['fast','빠르게 (보안 확인 자주 뜸)']]){const o=el('option',null,t);o.value=v;spd.append(o);}
 row2.append(el('span','white-space:nowrap;','속도'),spd);box.append(row2);
+const rowP=el('div','display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13px;');
+const par=el('select',ss);
+for(const [v,t] of [['10','파일 10개씩 동시에 (빠름)'],['5','5개씩'],['3','3개씩'],['1','하나씩']]){const o=el('option',null,t);o.value=v;par.append(o);}
+rowP.append(el('span','white-space:nowrap;','동시 받기'),par);box.append(rowP);
 const fs2='flex:1;min-width:0;min-height:36px;border:1px solid #ccc;border-radius:8px;padding:0 6px;font:13px system-ui,sans-serif;color:#1a1414;background:#fff;';
 const rowD=el('div','display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;');
 const dFrom=el('input',fs2);dFrom.type='date';dFrom.title='시작 날짜 (이 날짜부터)';
@@ -182,7 +186,7 @@ if(dFrom.value&&dTo.value&&dFrom.value>dTo.value){st.textContent='시작 날짜�
 const SP={slow:{a:6000,b:10000,every:15,rest:[60,120]},mid:{a:3000,b:6000,every:20,rest:[30,60]},fast:{a:1200,b:2500,every:0,rest:[0,0]}}[spd.value];
 const room=Infinity;let mul=1,caps=0;
 const pace=()=>sleep(rnd(SP.a,SP.b)*mul);
-for(const c of [sel,vid,fmt,spd,dFrom,dTo,resumeBox]){if(c){c.disabled=true;}}
+for(const c of [sel,vid,fmt,spd,par,dFrom,dTo,resumeBox]){if(c){c.disabled=true;}}
 barW.style.display='block';
 const lim=+sel.value||Infinity;const mode=fmt.value;const native=mode==='native';const cap=(mode==='files'||native)?0:+mode*1048576;
 const since=dFrom.value?new Date(dFrom.value+'T00:00:00').getTime():0;
@@ -301,24 +305,33 @@ else{dl(b,fname+'_'+name);bytes+=b.size;await sleep(300);}
 files++;return true;};
 /* 최신 노트가 담긴 첫 ZIP은 12개만 모이면 바로 저장 */
 const maybeFlush=()=>{if(cap&&(z.size()>cap||(!zips&&n>=FIRST))){flush();}};
+/* 파일 동시 받기: 사진·동영상 파일은 계정과 상관없는 파일 서버(CDN)에서 받으니 여러 개를 한꺼번에.
+   동영상은 메모리를 많이 써서 3개까지. 노트 정보 요청(계정으로 보내는 요청)은 아래에서 하나씩, 간격을 두고 보냄 */
+const POOL=Math.max(1,+par.value||10),VPOOL=Math.min(3,POOL);let act=0,vact=0;const jobs=[];const pendingNotes=[];
+const pump=()=>{while(jobs.length&&act<POOL){const i=jobs.findIndex(j=>!j.x.v||vact<VPOOL);if(i<0){break;}
+const j=jobs.splice(i,1)[0];act++;if(j.x.v){vact++;}
+(async()=>{let ok=false;try{ok=await saveItem(j.x,j.id,j.k,j.d,j.tm);}catch(e){}act--;if(j.x.v){vact--;}j.done(ok);pump();})();}};
+const runJob=(x,id,k,d,tm)=>new Promise(res=>{jobs.push({x,id,k,d,tm,done:res});pump();});
+const waitBelow=async m=>{while(!stop&&jobs.length+act>m){await sleep(200);}};
 const doNote=async(id,note)=>{
 const tm=tms(note.time||note.lastUpdateTime||note.last_update_time);
 if(!inRange(tm)){outN++;upd();return;}
 n++;const d=ymd(tm);cur=d;
 if(native){partial.add(id);savePartial();}
-const ms=media(note);let k=0,bad=0,cut=false;
+const ms=media(note);let k=0;const ps=[];
 for(const x of ms){
-if(stop){cut=true;break;}
 if(x.v&&!vid.checked){continue;}
-k++;
-if(await saveItem(x,id,k,d,tm)){upd();continue;}
-if(stop){cut=true;break;}
-fail++;bad++;laterItems.push([x,id,k,d,tm]);
-if(!files&&fail>=4){msg('브라우저가 사진 파일 읽기를 막았어요. 노트를 하나씩 열어 저장해 주세요.');stop=true;endCollect=true;cut=true;break;}
-upd();}
+k++;const kk=k;
+ps.push(runJob(x,id,kk,d,tm).then(ok=>{if(ok){upd();return true;}if(stop){return null;}
+fail++;laterItems.push([x,id,kk,d,tm]);
+if(!files&&fail>=4&&!stop){msg('브라우저가 사진 파일 읽기를 막았어요. 노트를 하나씩 열어 저장해 주세요.');stop=true;endCollect=true;}
+upd();return false;}));}
+pendingNotes.push(Promise.all(ps).then(rs=>{const cut=rs.some(r=>r===null);const bad=rs.filter(r=>r===false).length;
 if(bad){badCnt[id]=bad;}
 else if(!cut){if(native){partial.delete(id);savePartial();}if(vid.checked||!ms.some(x=>x.v)){markDone(id);}}
-maybeFlush();upd();};
+maybeFlush();upd();}));
+/* 받을 파일이 너무 쌓이면 다음 노트 정보 요청을 잠깐 미룸 */
+await waitBelow(POOL*3);};
 const downloader=async()=>{
 while(!stop){
 if(!queue.length){if(!collecting){break;}await sleep(400);continue;}
@@ -330,16 +343,19 @@ if(badRun>=5&&!n){msg('노트 내용을 연달아 못 읽었어요. 로그인했
 await sleep(rnd(1500,3000)*mul);continue;}
 badRun=0;
 await doNote(id,note);
-if(!stop&&(queue.length||collecting)){if(SP.every&&n%SP.every===0){const w=Math.round(rnd(SP.rest[0],SP.rest[1]));for(let s=w;s>0&&!stop;s--){cst.textContent='보안 확인이 안 뜨게 잠깐 쉬는 중… '+s+'초';await sleep(1000);}cst.textContent='';}else{await pace();}}}
+if(!stop&&(queue.length||collecting)){if(SP.every&&n%SP.every===0){const w=Math.round(rnd(SP.rest[0],SP.rest[1]));for(let s=w;s>0&&!stop;s--){cst.textContent='보안 확인이 안 뜨게 잠깐 쉬는 중… '+s+'초 (파일은 계속 받는 중)';await sleep(1000);}cst.textContent='';}else{await pace();}}}
+await Promise.all(pendingNotes.splice(0));
 /* 실패한 노트·파일은 끝에서 한 번 더 */
 if(!stop&&(later.length||laterItems.length)){
 for(let s=8;s>0&&!stop;s--){cst.textContent='실패한 '+(later.length+laterItems.length)+'개 다시 시도까지 '+s+'초';await sleep(1000);}
 for(const id of later.splice(0)){if(stop){break;}cst.textContent='못 읽은 노트 다시 시도 중…';
 const note=await getNote(id);if(stop){break;}
 if(note){miss--;await doNote(id,note);}await pace();}
+await Promise.all(pendingNotes.splice(0));
 for(const [x,id,k,d,tm] of laterItems.splice(0)){if(stop){break;}cst.textContent='실패한 파일 다시 시도 중…';
 if(await saveItem(x,id,k,d,tm)){fail--;if(badCnt[id]&&!--badCnt[id]){markDone(id);if(native){partial.delete(id);savePartial();}}upd();}await sleep(800);}
-cst.textContent='다시 시도 끝'+(fail||miss?' · 끝내 못 받은 것 '+(fail+miss)+'개':'');}};
+cst.textContent='다시 시도 끝'+(fail||miss?' · 끝내 못 받은 것 '+(fail+miss)+'개':'');}
+await Promise.all(pendingNotes.splice(0));};
 
 upd();
 await Promise.all([collector().catch(e=>{errs.push('모으기 '+e.message);}).finally(()=>{collecting=false;}),downloader()]);
@@ -409,9 +425,13 @@ const tools=el('div','display:flex;gap:8px;margin:0 0 12px;');
 if(items.length>1){
 const all=el('button',bs+'background:#1a1414;margin:0;min-height:42px;font-size:14px;flex:1;','전체 '+items.length+'개 저장');
 const note2=el('p','margin:-6px 0 10px;color:#5e5656;font-size:12px;');
-all.onclick=async()=>{all.disabled=true;let c=0;
-for(let i=0;i<items.length;i++){all.textContent='저장 중… '+(i+1)+'/'+items.length;
-const ok=await save(items[i],i,true);if(!ok){note2.textContent='브라우저가 바로 저장을 막았어요. 아래 각 사진의 "원본 열기"로 저장해 주세요.';break;}c++;await sleep(450);}
+all.onclick=async()=>{all.disabled=true;let c=0,bad=0,next=0;
+/* 앱에서는 10개씩 동시에, 브라우저에서는 다운로드 창이 막히지 않게 하나씩 */
+const W=NAT?Math.min(10,items.length):1;
+const worker=async()=>{while(next<items.length&&!(bad&&!NAT)){const i=next++;const ok=await save(items[i],i,true);
+if(ok){c++;}else{bad++;}all.textContent='저장 중… '+(c+bad)+'/'+items.length;if(!NAT){await sleep(450);}}};
+await Promise.all([...Array(W)].map(worker));
+if(bad){note2.textContent=NAT?bad+'개는 저장하지 못했어요. 그 사진의 "저장"을 다시 눌러 주세요.':'브라우저가 바로 저장을 막았어요. 아래 각 사진의 "원본 열기"로 저장해 주세요.';}
 all.textContent=c+'개 저장 완료';all.disabled=false;};
 tools.append(all);box.append(tools,note2);}
 const grid=el('div','display:grid;grid-template-columns:1fr 1fr;gap:10px;');

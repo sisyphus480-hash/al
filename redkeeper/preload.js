@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('xhsNative', {
-  version: '1.2.2',
+  version: '1.3.0',
   getRoot: () => ipcRenderer.invoke('rk:getRoot'),
   chooseRoot: () => ipcRenderer.invoke('rk:chooseRoot'),
   listDir: (folder) => ipcRenderer.invoke('rk:list', folder),
