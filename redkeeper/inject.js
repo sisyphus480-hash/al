@@ -1,6 +1,6 @@
 (async()=>{
 if(!/(^|\.)(xiaohongshu|rednote)\.com$/.test(location.hostname)){alert('레드노트(rednote.com 또는 xiaohongshu.com) 노트나 프로필 화면에서 눌러 주세요.');return;}
-const P='__xhssave',V=window.xhsNative?'앱 1.4.0':'v7';
+const P='__xhssave',V=window.xhsNative?'앱 1.5.0':'v7';
 const old=document.getElementById(P);if(old){old.remove();}
 const el=(t,s,x)=>{const e=document.createElement(t);if(s){e.style.cssText=s;}if(x!=null){e.textContent=x;}return e;};
 const box=el('div','position:fixed;top:16px;right:16px;z-index:2147483647;width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#1a1414;border-radius:16px;box-shadow:0 14px 44px rgba(0,0,0,.35);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:14px;text-align:left;');
@@ -147,9 +147,11 @@ try{localStorage.removeItem('__xhssave_done_'+uid);localStorage.removeItem('__xh
 const saveDone=()=>{};
 const ss='flex:1;min-height:36px;border:1px solid #ccc;border-radius:8px;padding:0 8px;font:14px system-ui,sans-serif;color:#1a1414;background:#fff;';
 const row=el('div','display:flex;gap:8px;align-items:center;margin:6px 0;');
+/* 새 노트만: 이 계정 폴더에 있는 가장 최근 파일 날짜를 기준으로 그 이후만 받기 */
+let fmax='';if(NAT){try{for(const nm of await NAT.listDir(folderOf(nick||uid,uid))){const m=nm.match(/^(\d{4}-\d{2}-\d{2})_/);if(m&&m[1]>fmax){fmax=m[1];}}}catch(e){}}
 const sel=el('select',ss);
-for(const [v,t] of [['10','최근 10개'],['30','최근 30개'],['100','최근 100개'],['0','전체']]){const o=el('option',null,t);o.value=v;sel.append(o);}
-sel.value='0';
+for(const [v,t] of [...(NAT?[['new','새 노트만 (지난번 이후)']]:[]),['10','최근 10개'],['30','최근 30개'],['100','최근 100개'],['0','전체']]){const o=el('option',null,t);o.value=v;sel.append(o);}
+sel.value=NAT&&(fmax||auto)?'new':'0';
 const lab=el('label','display:flex;gap:6px;align-items:center;font-size:13px;white-space:nowrap;');
 const vid=el('input');vid.type='checkbox';vid.checked=true;lab.append(vid,el('span',null,'동영상·라이브'));
 row.append(sel,lab);box.append(row);
@@ -160,17 +162,24 @@ for(const [v,t] of [['mid','보통 (추천 · 노트당 3~6초)'],['slow','느�
 row2.append(el('span','white-space:nowrap;','속도'),spd);box.append(row2);
 const rowP=el('div','display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13px;');
 const par=el('select',ss);
-for(const [v,t] of [['10','파일 10개씩 동시에 (빠름)'],['5','5개씩'],['3','3개씩'],['1','하나씩']]){const o=el('option',null,t);o.value=v;par.append(o);}
+for(const [v,t] of [['20','파일 20개씩 동시에'],['10','파일 10개씩 동시에 (빠름)'],['5','5개씩'],['3','3개씩'],['1','하나씩']]){const o=el('option',null,t);o.value=v;par.append(o);}
+{const c0=String((AUTO&&AUTO.conc)||window.__RK_CONC||10);par.value=[...par.options].some(o=>o.value===c0)?c0:'10';}
 rowP.append(el('span','white-space:nowrap;','동시 받기'),par);box.append(rowP);
 const fs2='flex:1;min-width:0;min-height:36px;border:1px solid #ccc;border-radius:8px;padding:0 6px;font:13px system-ui,sans-serif;color:#1a1414;background:#fff;';
 const rowD=el('div','display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;');
 const dFrom=el('input',fs2);dFrom.type='date';dFrom.title='시작 날짜 (이 날짜부터)';
 const dTo=el('input',fs2);dTo.type='date';dTo.title='끝 날짜 (이 날짜까지)';
 rowD.append(el('span','white-space:nowrap;','기간'),dFrom,el('span',null,'~'),dTo);box.append(rowD);
-box.append(el('p','margin:0 0 6px;color:#5e5656;font-size:12px;','비워 두면 전체 기간이에요. 시작·끝 날짜 모두 그날을 포함해요.'));
+const dhelp=el('p','margin:0 0 6px;color:#5e5656;font-size:12px;','');box.append(dhelp);
+let autoFrom='';
+const applyRange=()=>{if(sel.value==='new'){autoFrom=fmax;if(!dFrom.value){dFrom.value=fmax;}if(resumeBox){resumeBox.checked=true;}
+dhelp.textContent=fmax?'새 노트만: 폴더에 있는 가장 최근 날짜('+fmax+')부터 받아요. 이미 받은 노트는 건너뛰어요.':'새 노트만: 이 계정은 아직 받은 파일이 없어서 이번에는 전체를 받아요. 다음부터는 새 노트만 받아요.';}
+else{if(autoFrom&&dFrom.value===autoFrom){dFrom.value='';}autoFrom='';dhelp.textContent='비워 두면 전체 기간이에요. 시작·끝 날짜 모두 그날을 포함해요.';}};
+sel.addEventListener('change',applyRange);
 let resumeBox=null;
 if(NAT){const lr=el('label','display:flex;gap:6px;align-items:center;font-size:13px;margin:6px 0;padding:8px;background:#fff4f5;border-radius:8px;');
 resumeBox=el('input');resumeBox.type='checkbox';resumeBox.checked=true;lr.append(resumeBox,el('span',null,'이어받기: 저장 폴더에 이미 있는 노트는 건너뛰기'));box.append(lr);}
+applyRange();
 const row3=el('div','display:flex;gap:8px;align-items:center;margin:6px 0;font-size:13px;');
 const fmt=el('select',ss);
 for(const [v,t] of (NAT?[['native','PC 폴더에 바로 저장 (계정별 폴더)']]:[['500','ZIP (500MB마다 나눠 저장)'],['200','ZIP (200MB마다 나눠 저장)'],['1000','ZIP (1GB마다 나눠 저장)'],['files','파일 하나씩 바로 저장']])){const o=el('option',null,t);o.value=v;fmt.append(o);}
@@ -188,7 +197,7 @@ const room=Infinity;let mul=1,caps=0;
 const pace=()=>sleep(rnd(SP.a,SP.b)*mul);
 for(const c of [sel,vid,fmt,spd,par,dFrom,dTo,resumeBox]){if(c){c.disabled=true;}}
 barW.style.display='block';
-const lim=+sel.value||Infinity;const mode=fmt.value;const native=mode==='native';const cap=(mode==='files'||native)?0:+mode*1048576;
+const lim=sel.value==='new'?Infinity:(+sel.value||Infinity);const mode=fmt.value;const native=mode==='native';const cap=(mode==='files'||native)?0:+mode*1048576;
 const since=dFrom.value?new Date(dFrom.value+'T00:00:00').getTime():0;
 const until=dTo.value?new Date(dTo.value+'T00:00:00').getTime()+86400000:Infinity;
 const inRange=t=>t>=since&&t<until;
@@ -379,9 +388,7 @@ if(native&&files){const ob2=el('button',bs+'background:#1a1414;','저장 폴더 
 if(autoCap){msg('보안 확인(캡차)이 떠서 자동 구독 확인을 멈췄어요. 이 창에서 확인을 풀고 메뉴의 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.');title.textContent='보안 확인 필요 · 멈춤';}
 rep({files,caps,fail:fail+miss,captcha:autoCap,stopped:stop&&!autoCap,req:reqN});};
 /* 구독 자동 확인: 폴더에 있는 가장 최근 날짜부터 새 노트만, 바로 시작 */
-if(auto){if(resumeBox){resumeBox.checked=true;}
-let fmax='';try{for(const nm of await NAT.listDir(folder)){const m=nm.match(/^(\d{4}-\d{2}-\d{2})_/);if(m&&m[1]>fmax){fmax=m[1];}}}catch(e){}
-if(fmax){dFrom.value=fmax;}
+if(auto){sel.value='new';applyRange();if(resumeBox){resumeBox.checked=true;}
 msg('구독 확인: '+(fmax?fmax+' 이후 새 노트만':'처음이라 전체를')+' 받아요.');
 setTimeout(()=>go.click(),800);}
 };

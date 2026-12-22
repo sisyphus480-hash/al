@@ -1,7 +1,7 @@
 {
   "name": "redkeeper",
   "productName": "RedKeeper",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "레드노트 노트의 사진과 동영상을 계정별 폴더에 저장하는 개인용 데스크톱 앱",
   "author": "sisyphus480-hash",
   "main": "main.js",

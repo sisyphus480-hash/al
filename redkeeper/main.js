@@ -11,10 +11,27 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
+// 그래픽 가속 끄기: 창을 만들기 전에 정해야 해서 설정 파일을 여기서 먼저 읽기
+const EARLY = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')); } catch (e) { return {}; } })();
+const GPU_OFF = !!EARLY.disableGpu || process.argv.includes('--disable-gpu');
+if (GPU_OFF) app.disableHardwareAcceleration();
+
+// 진단 기록: %APPDATA%\RedKeeper\redkeeper-log.txt (문제가 생기면 이 파일로 원인을 찾기)
+const LOG_FILE = path.join(app.getPath('userData'), 'redkeeper-log.txt');
+function log(...a) {
+  const line = new Date().toISOString() + ' ' + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') + '\n';
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    try { if (fs.statSync(LOG_FILE).size > 512 * 1024) fs.renameSync(LOG_FILE, LOG_FILE + '.old'); } catch (e) {}
+    fs.appendFileSync(LOG_FILE, line);
+  } catch (e) {}
+}
+log('=== 시작', { version: app.getVersion(), os: require('os').release(), arch: process.arch, gpuOff: GPU_OFF });
+
 const HOME = 'https://www.rednote.com/explore';
 const SRC = fs.readFileSync(path.join(__dirname, 'inject.js'), 'utf8');
 const SETTINGS_FILE = () => path.join(app.getPath('userData'), 'settings.json');
-const DEFAULTS = () => ({ root: path.join(app.getPath('pictures'), 'RedKeeper'), autoHours: 0, lastAuto: 0, autoOnStart: false });
+const DEFAULTS = () => ({ root: path.join(app.getPath('pictures'), 'RedKeeper'), autoHours: 0, lastAuto: 0, autoOnStart: false, disableGpu: false, parallel: 1, fileConc: 10 });
 const MIN_GAP = 60 * 60 * 1000;   // 켤 때·로그인할 때 자동 받기는 마지막 확인 뒤 1시간이 지나야 다시 돌기
 
 let win = null;
@@ -23,11 +40,36 @@ const baseTitle = 'RedKeeper';
 let autoRunning = false;
 let autoStop = false;
 let lastReport = null;
+const reports = new Map();   // 계정별 결과 (여러 창이 동시에 보고)
+const helpers = new Set();   // 동시 받기용 보조 창
+let relaunching = false;
 let loggedIn = false;
 let startTimer = null;
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const rand = (a, b) => a + Math.random() * (b - a);
 const setStatus = (s) => { if (win && !win.isDestroyed()) win.setTitle(s ? baseTitle + ' — ' + s : baseTitle); };
+
+// 다시 시작: 무설치(포터블) exe면 원래 exe로 다시 켜기
+function relaunch() {
+  if (relaunching) return;
+  relaunching = true;
+  const pe = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (pe) app.relaunch({ execPath: pe, args: [] }); else app.relaunch();
+  app.exit(0);
+}
+async function setGpuOff(on) {
+  settings.disableGpu = on; save(); buildMenu();
+  const r = await dialog.showMessageBox(win, { message: on ? '그래픽 가속을 끌게요.' : '그래픽 가속을 다시 켤게요.', detail: '프로그램을 다시 시작해야 적용돼요.', buttons: ['지금 다시 시작', '나중에'], defaultId: 0, cancelId: 1 });
+  if (r.response === 0) relaunch();
+}
+const escHtml = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function showProblem(title, detail) {
+  const html = '<!doctype html><meta charset="utf-8"><title>RedKeeper</title><body style="font:16px/1.6 system-ui,sans-serif;padding:48px;color:#1a1414;max-width:640px">'
+    + '<h2 style="margin:0 0 12px">' + escHtml(title) + '</h2><p style="color:#5e5656">' + escHtml(detail) + '</p>'
+    + '<p>인터넷 연결, VPN, 방화벽·백신을 확인해 주세요. 화면이 하얗게만 나온다면 메뉴의 <b>도움말 → 그래픽 가속 끄기</b>를 켜 보세요.</p>'
+    + '<p><a href="' + HOME + '" style="display:inline-block;background:#ff2442;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none;font-weight:600">다시 시도</a></p></body>';
+  if (win && !win.isDestroyed()) win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+}
 
 const hostOf = (u) => { try { return new URL(u).hostname; } catch (e) { return ''; } };
 const isRN = (u) => /(^|\.)(rednote\.com|xiaohongshu\.com)$/.test(hostOf(u));
@@ -53,6 +95,7 @@ function registerIpc() {
   ipcMain.on('rk:report', (e, r) => {
     if (!fromRN(e) || !win) return;
     lastReport = Object.assign({ at: Date.now() }, r);
+    if (r && r.uid) reports.set(r.uid, lastReport);
     if (!autoRunning) setStatus('마지막 저장: 파일 ' + (r && r.files || 0) + '개 (' + new Date().toLocaleTimeString() + ')');
   });
   ipcMain.handle('rk:saveUrl', async (e, folder, base, isVideo, urls) => {
@@ -91,7 +134,7 @@ async function openPanel() {
   const fw = BrowserWindow.getFocusedWindow();
   const target = fw && !fw.isDestroyed() && isRN(fw.webContents.getURL()) ? fw : win;
   if (!isRN(target.webContents.getURL())) await target.loadURL(HOME);
-  await target.webContents.executeJavaScript(SRC + ';0', true).catch(() => {});
+  await target.webContents.executeJavaScript('window.__RK_AUTO=null;window.__RK_CONC=' + (settings.fileConc || 10) + ';' + SRC + ';0', true).catch(() => {});
 }
 
 // 앱 안의 따로 뜨는 창 (보안 확인, 원본 보기, 로그인)
@@ -118,15 +161,53 @@ function maybeAutoStart(why) {
 
 const STOP_JS = "(()=>{const b=[...document.querySelectorAll('#__xhssave button')].find(x=>/^중지/.test(x.textContent));if(b){b.click();}})()";
 
-// 구독한 계정을 하나씩 열어서 새 노트만 받기
+// 보조 창: 같은 로그인으로 다른 계정을 동시에 받기
+function makeHelper(n) {
+  const w = new BrowserWindow({ width: 900, height: 820, show: false, title: baseTitle + ' — 보조 창 ' + n, webPreferences: webPrefs() });
+  w.on('page-title-updated', (e) => e.preventDefault());
+  guard(w.webContents);
+  w.showInactive();
+  helpers.add(w);
+  w.on('closed', () => helpers.delete(w));
+  return w;
+}
+
+// 저장 패널 맨 위에 안내 한 줄 보여 주기 (다음 계정까지 남은 시간 등)
+function pageNote(w, text) {
+  if (!w || w.isDestroyed()) return;
+  w.webContents.executeJavaScript('(()=>{const p=document.getElementById("__xhssave");if(!p)return;let n=document.getElementById("__xhssave_next");'
+    + 'if(!n){n=document.createElement("div");n.id="__xhssave_next";n.style.cssText="margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#1a1414;color:#fff;font:600 13px system-ui,sans-serif;line-height:1.4;";p.prepend(n);}'
+    + 'n.textContent=' + JSON.stringify(text) + ';})()', true).catch(() => {});
+}
+
+// 계정 하나 받기: 프로필을 열고 저장 패널을 자동 모드로 실행한 뒤 결과를 기다리기
+async function runOne(w, s) {
+  await w.loadURL('https://www.rednote.com/user/profile/' + s.uid).catch((e) => log('계정 열기 경고', s.uid, e.message));
+  await sleep(rand(2000, 3500));
+  if (autoStop || w.isDestroyed()) return { uid: s.uid, error: '멈춤' };
+  if (!isRN(w.webContents.getURL())) return { uid: s.uid, error: '프로필을 열지 못했어요' };
+  reports.delete(s.uid);
+  await w.webContents.executeJavaScript('window.__RK_AUTO=' + JSON.stringify({ uid: s.uid, conc: settings.fileConc || 10 }) + ';' + SRC + ';0', true);
+  const t0 = Date.now();
+  while (!autoStop && !reports.has(s.uid) && !w.isDestroyed() && Date.now() - t0 < 90 * 60 * 1000) await sleep(2000);
+  if (autoStop && !reports.has(s.uid) && !w.isDestroyed()) {   // 멈추기: 패널의 중지를 눌러 받던 것까지 저장하게
+    await w.webContents.executeJavaScript(STOP_JS, true).catch(() => {});
+    const t1 = Date.now();
+    while (!reports.has(s.uid) && Date.now() - t1 < 60000) await sleep(1000);
+  }
+  return reports.get(s.uid) || { uid: s.uid, error: autoStop ? '멈춤' : '시간 초과' };
+}
+
+// 구독한 계정의 새 노트 받기 (동시에 받을 계정 수만큼 창을 나눠서)
 async function runSubscriptions(manual) {
   if (autoRunning) { if (manual) dialog.showMessageBox(win, { message: '이미 구독 확인이 진행 중이에요.' }); return; }
   if (!win) return;
   autoRunning = true; autoStop = false; buildMenu();
-  const summary = []; let total = 0;
+  const summary = []; let total = 0, captcha = false;
+  log('구독 받기 시작', manual ? '직접' : '자동');
   try {
     if (!isRN(win.webContents.getURL())) await win.loadURL(HOME);
-    const subs = await win.webContents.executeJavaScript("(()=>{try{return JSON.parse(localStorage.getItem('__rk_subs')||'[]')}catch(e){return []}})()");
+    const subs = (await win.webContents.executeJavaScript("(()=>{try{return JSON.parse(localStorage.getItem('__rk_subs')||'[]')}catch(e){return []}})()")).filter(s => s && /^[0-9a-f]{24}$/.test(s.uid));
     if (!subs.length) {
       if (manual) dialog.showMessageBox(win, { message: '구독한 계정이 없어요.', detail: '계정 프로필에서 저장 패널(Ctrl+S)을 열고 "이 계정 구독하기"를 눌러 주세요.' });
       return;
@@ -135,35 +216,43 @@ async function runSubscriptions(manual) {
       summary.push('레드노트에 로그인되어 있지 않아요. 로그인한 뒤 다시 해 주세요.');
       return;
     }
-    for (let i = 0; i < subs.length && !autoStop; i++) {
-      const s = subs[i]; const name = s.nick || s.uid;
-      if (!/^[0-9a-f]{24}$/.test(s.uid)) continue;
-      setStatus('구독 확인 중 ' + name + ' (' + (i + 1) + '/' + subs.length + ')');
-      await win.loadURL('https://www.rednote.com/user/profile/' + s.uid);
-      await sleep(rand(2000, 3500));
-      if (autoStop) break;
-      lastReport = null;
-      await win.webContents.executeJavaScript('window.__RK_AUTO=' + JSON.stringify({ uid: s.uid }) + ';' + SRC + ';0', true);
-      const t0 = Date.now();
-      while (!autoStop && !(lastReport && lastReport.uid === s.uid) && Date.now() - t0 < 90 * 60 * 1000) await sleep(2000);
-      if (autoStop && !(lastReport && lastReport.uid === s.uid)) {
-        await win.webContents.executeJavaScript(STOP_JS, true).catch(() => {});
-        const t1 = Date.now();
-        while (!(lastReport && lastReport.uid === s.uid) && Date.now() - t1 < 60000) await sleep(1000);
+    const k = Math.max(1, Math.min(settings.parallel || 1, 2, subs.length));
+    const windows = [win];
+    for (let i = 1; i < k; i++) windows.push(makeHelper(i));
+    let next = 0, done = 0;
+    const work = async (w, wi) => {
+      if (wi > 0) await sleep(rand(8000, 20000));   // 창마다 시작 시간을 어긋나게
+      while (!autoStop && !w.isDestroyed()) {
+        const i = next++;
+        if (i >= subs.length) break;
+        const s = subs[i]; const name = s.nick || s.uid;
+        if (wi > 0) w.setTitle(baseTitle + ' — ' + name + ' 받는 중');
+        setStatus('구독 확인 중 ' + (done + 1) + '/' + subs.length + (k > 1 ? ' · 동시 ' + k + '개' : '') + ' · ' + name);
+        let r;
+        try { r = await runOne(w, s); } catch (e) { r = { uid: s.uid, error: e.message }; }   // 한 계정이 실패해도 다음 계정은 계속
+        done++; total += r.files || 0;
+        log('구독 받기', name, r.error ? '오류 ' + r.error : '새 파일 ' + (r.files || 0) + '개 · 노트 정보 요청 ' + (r.req || 0) + '번' + (r.captcha ? ' · 캡차' : ''));
+        summary.push(name + ': ' + (r.error ? '오류 (' + r.error + ')' : '새 파일 ' + (r.files || 0) + '개' + (r.fail ? ' · 실패 ' + r.fail : '')));
+        if (r.captcha) { captcha = true; autoStop = true; break; }
+        if (next < subs.length && !autoStop) {
+          // 노트 정보를 요청한 계정 뒤에는 30~90초, 새 노트가 없어 요청이 없던 계정 뒤에는 8~15초 (남은 시간을 화면에 표시)
+          const nx = k === 1 ? (subs[next].nick || subs[next].uid) : '다음 계정';
+          for (let c = Math.round(r.req ? rand(30, 90) : rand(8, 15)); c > 0 && !autoStop; c--) {
+            pageNote(w, '구독 받기 ' + done + '/' + subs.length + ' 끝 · ' + c + '초 뒤 ' + nx + '(으)로 자동으로 넘어가요');
+            if (wi === 0) setStatus('구독 확인 중 ' + done + '/' + subs.length + ' · ' + c + '초 뒤 ' + nx);
+            await sleep(1000);
+          }
+        }
       }
-      const r = lastReport && lastReport.uid === s.uid ? lastReport : { error: '시간 초과' };
-      total += r.files || 0;
-      summary.push(name + ': ' + (r.error ? '오류 (' + r.error + ')' : '새 파일 ' + (r.files || 0) + '개' + (r.fail ? ' · 실패 ' + r.fail : '')));
-      if (r.captcha) { summary.push('보안 확인(캡차)이 떠서 멈췄어요. 앱 화면에서 확인을 풀고 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.'); break; }
-      if (i < subs.length - 1 && !autoStop) {
-        const w = Math.round(r.req ? rand(30, 90) : rand(8, 15));   // 노트 정보를 요청한 계정 뒤에는 30~90초, 새 노트가 없어 요청이 없던 계정 뒤에는 8~15초
-        for (let k = w; k > 0 && !autoStop; k--) { setStatus('다음 구독 계정까지 ' + k + '초'); await sleep(1000); }
-      }
-    }
-    if (autoStop) summary.push('구독 확인을 멈췄어요.');
+    };
+    await Promise.all(windows.map((w, wi) => work(w, wi)));
+    if (captcha) summary.push('보안 확인(캡차)이 떠서 모든 창을 멈췄어요. 앱 화면에서 확인을 풀고, 한동안 쉬었다가 "구독 계정 새 노트 지금 받기"를 다시 눌러 주세요.');
+    else if (autoStop) summary.push('구독 확인을 멈췄어요.');
   } catch (e) {
     summary.push('오류: ' + e.message);
+    log('구독 받기 오류', e.message);
   } finally {
+    for (const w of [...helpers]) { try { w.close(); } catch (e) {} }
     autoRunning = false; settings.lastAuto = Date.now(); save(); buildMenu();
     setStatus(summary.length ? '마지막 구독 확인 ' + new Date().toLocaleTimeString() + ' · 새 파일 ' + total + '개' : '');
     if (manual && summary.length) dialog.showMessageBox(win, { message: '구독 확인 결과', detail: summary.join('\n') });
@@ -181,6 +270,8 @@ function buildMenu() {
       { label: '구독 계정 새 노트 지금 받기', enabled: !autoRunning, click: () => runSubscriptions(true) },
       { label: '구독 확인 멈추기', enabled: autoRunning, click: () => { autoStop = true; } },
       { label: '켤 때·로그인할 때 자동 받기', type: 'checkbox', checked: !!settings.autoOnStart, click: (mi) => { settings.autoOnStart = mi.checked; save(); if (mi.checked) checkLogin().then(v => { if (v) maybeAutoStart('start'); }); } },
+      { label: '동시에 받을 계정 수', submenu: [1, 2].map(n => ({ label: n + '개' + (n === 1 ? ' (가장 안전)' : ' (제한 위험 높음)'), type: 'radio', checked: (settings.parallel || 1) === n, click: () => { settings.parallel = n; save(); buildMenu(); } })) },
+      { label: '한 계정에서 동시에 받을 파일 수', submenu: [1, 3, 5, 10, 20].map(n => ({ label: n + '개', type: 'radio', checked: (settings.fileConc || 10) === n, click: () => { settings.fileConc = n; save(); buildMenu(); } })) },
       { label: '자동 구독 확인 간격', submenu: [0, 3, 6, 12, 24].map(h => ({ label: h ? h + '시간마다' : '끄기', type: 'radio', checked: settings.autoHours === h, click: () => setAuto(h) })) },
       { type: 'separator' },
       { label: '저장 폴더 열기', click: async () => { await fs.promises.mkdir(settings.root, { recursive: true }); shell.openPath(settings.root); } },
@@ -198,6 +289,8 @@ function buildMenu() {
     ]},
     { label: '편집', submenu: [ { role: 'undo', label: '실행 취소' }, { role: 'cut', label: '잘라내기' }, { role: 'copy', label: '복사' }, { role: 'paste', label: '붙여넣기' }, { role: 'selectAll', label: '모두 선택' } ] },
     { label: '도움말', submenu: [
+      { label: '그래픽 가속 끄기 (화면이 하얗게 나올 때)', type: 'checkbox', checked: !!settings.disableGpu, click: (mi) => setGpuOff(mi.checked) },
+      { label: '진단 기록 열기', click: () => shell.openPath(LOG_FILE) },
       { label: '개발자 도구 (오류 확인용)', accelerator: 'F12', click: () => win.webContents.toggleDevTools() },
       { label: 'RedKeeper ' + app.getVersion(), enabled: false }
     ]}
@@ -258,6 +351,19 @@ function createWindow() {
     if (v && (first || !loggedIn)) maybeAutoStart(first ? 'start' : 'login');
     loggedIn = v; first = false;
   });
+  // 진단 기록과 오류 안내
+  const wcx = win.webContents;
+  wcx.on('did-navigate', (e, url, code) => log('이동', url.split('?')[0], code));
+  wcx.on('unresponsive', () => log('응답 없음'));
+  wcx.on('did-fail-load', (e, code, desc, url, isMainFrame) => {
+    log('불러오기 실패', { code, desc, url: String(url).split('?')[0], isMainFrame });
+    if (!isMainFrame || code === -3 || !/^https?:/.test(url)) return;
+    showProblem('레드노트에 연결하지 못했어요', desc + ' (' + code + ')');
+  });
+  wcx.on('render-process-gone', (e, d) => {
+    log('화면 프로세스 종료', d);
+    if (d.reason !== 'clean-exit') showProblem('화면이 갑자기 멈췄어요', '이유: ' + d.reason);
+  });
   win.loadURL(HOME);
   win.on('closed', () => { win = null; if (startTimer) { clearTimeout(startTimer); startTimer = null; } });
 }
@@ -273,6 +379,15 @@ app.whenReady().then(() => {
     if (!win || autoRunning || !settings.autoHours) return;
     if (Date.now() - (settings.lastAuto || 0) >= settings.autoHours * 3600 * 1000) runSubscriptions(false);
   }, 5 * 60 * 1000);
+});
+
+// 그래픽 처리가 오류로 죽으면 그래픽 가속을 끄고 한 번 다시 시작
+app.on('child-process-gone', (e, d) => {
+  log('하위 프로세스 종료', d);
+  if (d.type === 'GPU' && d.reason !== 'clean-exit' && !GPU_OFF && settings && !settings.disableGpu) {
+    settings.disableGpu = true; save();
+    relaunch();
+  }
 });
 
 app.on('window-all-closed', () => app.quit());
